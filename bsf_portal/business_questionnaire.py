@@ -81,6 +81,7 @@ class BusinessQuestionnaire:
     data_elements: list = field(default_factory=list)
     custom_elements: list = field(default_factory=list)   # DataElement with number >= 1 (user supplied rows)
     interfaces: list = field(default_factory=list)   # (name, Answer) from the valuation sheet
+    labels: dict = field(default_factory=dict)       # key -> question text as printed in the workbook
     issues: list = field(default_factory=list)
 
     def value(self, key: str) -> Optional[str]:
@@ -148,6 +149,7 @@ def _parse_introduction(ws, bq):
         key = INTRO_KEYS.get(label)
         if key and key not in bq.fields:
             bq.fields[key] = Answer(_clean(row[1].value), "%s!%s" % (ws.title, row[1].coordinate))
+            bq.labels[key] = "%s (introduction)" % str(row[0].value).strip() if key == "intro_application_name" else str(row[0].value).strip()
 
 
 def _parse_application_information(ws, bq):
@@ -174,10 +176,12 @@ def _parse_application_information(ws, bq):
             continue
         if label.startswith(INTEGRITY_PREFIX):
             bq.fields["high_integrity"] = Answer(_clean(answer.value), "%s!%s" % (ws.title, answer.coordinate))
+            bq.labels["high_integrity"] = re.sub(r"\s+", " ", str(row[1].value)).strip()
             continue
         key = APP_INFO_KEYS.get(label)
         if key:
             bq.fields[key] = Answer(_clean(answer.value), "%s!%s" % (ws.title, answer.coordinate))
+            bq.labels[key] = re.sub(r"\s+", " ", str(row[1].value)).strip()
         elif label not in ("application information",):
             bq.issues.append("Unrecognised question on 'Application Information': %r (ignored)" % str(row[1].value).strip())
     # The 'used by' follow-up (multiple business groups) sits on the row below its dropdown

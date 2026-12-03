@@ -236,6 +236,15 @@ def set_dropdown(sdt: etree._Element, value: str, *, strict: bool = True) -> Non
     set_sdt_text(sdt, value)
 
 
+def reset_dropdown(sdt: etree._Element) -> None:
+    """Show the control's own 'Choose an item' entry (or nothing if it has none)."""
+    placeholder = next((i for i in dropdown_items(sdt) if re.match(r"^(choose|select)\b", i, re.I)), "")
+    set_sdt_text(sdt, placeholder)
+    pr = sdt.find(q("w:sdtPr"))
+    if placeholder and pr is not None and pr.find(q("w:showingPlcHdr")) is None:
+        etree.SubElement(pr, q("w:showingPlcHdr"))
+
+
 def set_checkbox(sdt: etree._Element, checked: bool) -> None:
     pr = sdt.find(q("w:sdtPr"))
     cb = pr.find(q("w14:checkbox"))
@@ -317,6 +326,37 @@ def _first_text_run_rpr(p: etree._Element):
     return None
 
 
+_PARA_MARK_ONLY = ("ins", "del", "moveFrom", "moveTo", "rPrChange")
+
+
+def _run_properties_for(proto: etree._Element):
+    """Formatting for new text in the style of *proto*.
+
+    Use the first text run's properties. An empty template cell has no run: Word then
+    formats typed text from the paragraph mark, so derive the run properties from it,
+    with a placeholder colour (anything but black / white) replaced by automatic."""
+    rpr = _first_text_run_rpr(proto)
+    if rpr is not None:
+        out = copy.deepcopy(rpr)
+    else:
+        ppr = proto.find(q("w:pPr"))
+        mark = ppr.find(q("w:rPr")) if ppr is not None else None
+        if mark is None:
+            return None
+        out = etree.Element(q("w:rPr"))
+        for child in mark:
+            if etree.QName(child).localname not in _PARA_MARK_ONLY:
+                out.append(copy.deepcopy(child))
+        color = out.find(q("w:color"))
+        if color is not None and (color.get(q("w:val")) or "").upper() not in ("AUTO", "000000", "FFFFFF"):
+            for attr in list(color.attrib):
+                del color.attrib[attr]
+            color.set(q("w:val"), "auto")
+    for h in out.findall(q("w:highlight")):
+        out.remove(h)
+    return out
+
+
 def _new_paragraph_like(proto: etree._Element, text: str) -> etree._Element:
     """A paragraph with the paragraph and run properties of *proto* and new text."""
     p = etree.Element(W_P)
@@ -324,11 +364,9 @@ def _new_paragraph_like(proto: etree._Element, text: str) -> etree._Element:
     if ppr is not None:
         p.append(copy.deepcopy(ppr))
     r = etree.SubElement(p, W_R)
-    rpr = _first_text_run_rpr(proto)
+    rpr = _run_properties_for(proto)
     if rpr is not None:
-        r.append(copy.deepcopy(rpr))
-        for h in r.find(q("w:rPr")).findall(q("w:highlight")):
-            r.find(q("w:rPr")).remove(h)
+        r.append(rpr)
     t = etree.SubElement(r, W_T)
     _set_t(t, text)
     return p
