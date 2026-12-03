@@ -164,7 +164,7 @@ def _extract_criticality(doc):
         if bands:
             break
     if not bands:
-        raise RulesError("could not find the criticality bands (e.g. 'Low = 1 to 11')")
+        raise RulesError("could not find the criticality bands (lines like '<Name> = <low> to <high>')")
 
     conditions = set()
     score_band = None

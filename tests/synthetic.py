@@ -7,37 +7,46 @@ import io
 
 import docx
 
+# Every number below is invented for the tests; none is taken from a BSF document.
 SYNTH_RATINGS = {
-    "Application Access": [("Internet Facing", 4), ("Internal Application", 1)],
-    "Financial Implication": [("Financial", 3), ("Non-Financial", 1)],
-    "Confidentiality": [("Public", 1), ("Internal Use", 2), ("Confidential", 3), ("Strictly Confidential", 4)],
-    "Integrity": [("High Integrity", 2), ("Low Integrity", 1)],
-    "Availability": [("Normal", 1), ("Critical", 2), ("Mission Critical", 4)],
-    "Transactional": [("Transactional", 4), ("Non-Transactional", 1)],
-    "PCI": [("PCI", 3), ("Non-PCI", 1)],
+    "Application Access": [("Internet Facing", 5), ("Internal Application", 2)],
+    "Financial Implication": [("Financial", 2), ("Non-Financial", 1)],
+    "Confidentiality": [("Public", 1), ("Internal Use", 3), ("Confidential", 5), ("Strictly Confidential", 7)],
+    "Integrity": [("High Integrity", 3), ("Low Integrity", 1)],
+    "Availability": [("Normal", 1), ("Critical", 3), ("Mission Critical", 6)],
+    "Transactional": [("Transactional", 5), ("Non-Transactional", 1)],
+    "PCI": [("PCI", 2), ("Non-PCI", 1)],
 }
 SYNTH_USERS = [("Internal", "1 to 50", 1), ("", "51 to 200", 2), ("", "201 to 900", 3),
                ("External/Public", "1 to 50", 1), ("", "51 to 400", 2), ("", "400+", 3)]
-SYNTH_BANDS = [("Low", 1, 10), ("Medium", 11, 15), ("High", 16, 21), ("Crown Jewel", 22, 27)]
+SYNTH_BANDS = [("Low", 1, 12), ("Medium", 13, 19), ("High", 20, 26), ("Crown Jewel", 27, 33)]
+CROWN_SCORE = "Application Criticality Rating is between 27-33"
+
+
+def rating(parameter, value):
+    return dict(SYNTH_RATINGS[parameter])[value]
+
+
 IMPACTS = ["Very High", "High", "Moderate", "Low", "Very Low"]
 LIKELIHOODS = ["Almost Certain", "Likely", "Moderate", "Rare", "Very Rare"]
 
 
 def severity_label(score: int) -> str:
-    if score >= 20:
+    """Invented thresholds (not the approved matrix)."""
+    if score >= 21:
         return "Very High"
-    if score >= 15:
+    if score >= 13:
         return "High"
-    if score >= 10:
+    if score >= 8:
         return "Medium"
-    if score >= 5:
+    if score >= 4:
         return "Low"
     return "Very Low"
 
 
 def build_synthetic_isra(conditions=None, *, matrix_quirk=False) -> docx.document.Document:
     conditions = conditions if conditions is not None else [
-        "Application Criticality Rating is between 22-27", "Application is Transactional",
+        CROWN_SCORE, "Application is Transactional",
         "Application is Internet Facing", "Critical Infrastructure"]
     d = docx.Document()
     d.add_heading("Application Valuation Parameters and Rating Criteria", 2)
@@ -83,7 +92,7 @@ def build_synthetic_isra(conditions=None, *, matrix_quirk=False) -> docx.documen
             score = isc * lsc
             label = severity_label(score)
             if matrix_quirk and (imp, LIKELIHOODS[j]) == ("Low", "Rare"):
-                label = "Low"  # same score labelled differently elsewhere
+                label = "Very Low"  # the same score is labelled differently elsewhere
             m.cell(2 + i, 2 + j).text = "%s (%d)" % (label, score)
     return d
 

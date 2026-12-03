@@ -286,6 +286,8 @@ class Finding:
     answer: Optional[str] = None
     new_existing: str = ""          # "", "New" or "Existing"
     risk_id: str = ""               # e.g. "R12-034" when Existing
+    ai_drafted: bool = False        # wording drafted by a language model: highlighted for review
+    origin: str = "rule"            # "rule" (derived from a control) or "analyst" (added by hand)
 
     @property
     def needs_wording(self) -> bool:
@@ -325,8 +327,23 @@ def _library_for(rule: ControlRule, library: list) -> Optional[LibraryText]:
     return None
 
 
+VALIDATIONS = ("Compliant", "Non-Compliant", "NA")
+
+
+def apply_validation_overrides(results: list, overrides: Optional[dict]) -> list:
+    """Replace the engine's verdict with the analyst's decision where one was made."""
+    out = []
+    for res in results:
+        choice = (overrides or {}).get(res.question.id)
+        if choice in VALIDATIONS and choice != res.validation:
+            res = ControlResult(res.question, res.rule, res.answer, choice, "analyst decision (engine said %s: %s)" % (res.validation, res.reason))
+        out.append(res)
+    return out
+
+
 def generate_findings(spec: TechnicalSpec, answers: TechnicalAnswers, profile: ProfileResult, rules: R.Rules,
-                      *, library: Optional[list] = None, policy: Policy = DEFAULT_POLICY):
+                      *, library: Optional[list] = None, policy: Policy = DEFAULT_POLICY,
+                      validation_overrides: Optional[dict] = None):
     """Evaluate every control and raise findings for applicable, non-compliant ones.
 
     Returns ``(results, findings, notes)``. ``notes`` explains anything that stopped a
@@ -334,6 +351,7 @@ def generate_findings(spec: TechnicalSpec, answers: TechnicalAnswers, profile: P
     library = library or []
     bound = bind_rules(spec)
     results = [evaluate_control(c, bound[c.id], answers.controls.get(c.id), profile) for c in spec.controls]
+    results = apply_validation_overrides(results, validation_overrides)
     notes = []
 
     # Application Information Q15 (Access Management) is evaluated from its own answer

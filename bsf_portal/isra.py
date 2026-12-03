@@ -391,6 +391,12 @@ def build_isra_report(template, inp: IsraInput, rules: R.Rules):
         problems.append("Application name is required.")
     if p.valuation is None:
         problems.append(p.valuation_problem or "The application valuation is incomplete.")
+    areas = isra_risk_areas(doc)
+    for f in inp.findings:
+        if areas and f.risk_area not in areas:
+            problems.append("Finding %r: risk area %r is not one of the template's list (%s)." % (f.title, f.risk_area, ", ".join(areas)))
+        if f.impact not in rules.impact_labels() or f.likelihood not in rules.likelihood_labels():
+            problems.append("Finding %r: impact %r / likelihood %r are not in the risk matrix." % (f.title, f.impact, f.likelihood))
     if problems:
         raise InvalidReportInput(problems)
 
@@ -560,6 +566,19 @@ def build_isra_report(template, inp: IsraInput, rules: R.Rules):
     out = io.BytesIO()
     doc.save(out)
     return out.getvalue(), report
+
+
+def isra_risk_areas(doc) -> list:
+    """The risk areas the template offers (the dropdown in the summary table of section 3.1)."""
+    try:
+        tbl = _table_after(doc, "Summary of Risk Assessment Findings", 2)
+        cells = ops.tr_cells(ops.tbl_rows(tbl)[1])
+        for sdt in ops.cell_sdts(cells[3]):
+            if ops.sdt_kind(sdt) == "dropdown":
+                return [i for i in ops.dropdown_items(sdt) if not re.match(r"^(choose|select)\b", i, re.I)]
+    except (TemplateStructureError, IndexError):
+        pass
+    return []
 
 
 def _table_after_first(doc, header_text):
@@ -808,6 +827,8 @@ def _fill_findings(doc, inp: IsraInput, rules: R.Rules, report: BuildReport) -> 
             for tc in ops.tr_cells(tr):
                 for sdt in ops.cell_sdts(tc):
                     ops.reset_dropdown(sdt)
+    if any(f.ai_drafted for f in findings):
+        report.notes.append("Wording drafted by the language model is highlighted in section 3.3; review and edit it before issuing the report.")
     # 3.2 residual risks: not derived from the questionnaires; left for the analyst
     resid = _table_after(doc, "Summary of Residual Risks", 2)
     ops.fill_rows(resid, [[""] * 8], strict=False)
@@ -883,9 +904,10 @@ def _fill_finding_table(tbl, f: C.Finding, palette: dict) -> None:
     bullet_proto = ops.cell_paragraphs(cell("Recommendation"))[0]
     for label, lines in (("Risk Description", f.description), ("Impact Statement", f.impact_statement), ("Recommendation", f.recommendation)):
         ops.set_tc_lines(cell(label), [l for l in lines if l.strip()] or [NOT_PROVIDED], bullet_proto=bullet_proto)
-        if any(C.PLACEHOLDER_TEXT in l for l in lines):
-            for p in cell(label).iter(ops.W_P):
-                _highlight(p)
+        needs_review = any(C.PLACEHOLDER_TEXT in l for l in lines) or (f.ai_drafted and label != "Risk Description")
+        if needs_review:
+            for para in cell(label).iter(ops.W_P):
+                _highlight(para)
     ops.set_cell_value(cell("Severity"), f.severity)
     _style_severity(cell("Severity"), palette.get(f.severity))
     ops.set_cell_value(cell("Risk Area"), f.risk_area)

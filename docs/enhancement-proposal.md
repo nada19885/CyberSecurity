@@ -1,7 +1,8 @@
 # BSF Cybersecurity Portal: enhancement proposal (draft for agreement)
 
-Status: **draft, nothing implemented yet.** Purpose of this document is to agree
-*what* we build and in *what order* before touching the code.
+Status: **historical proposal.** The four business requests were implemented on top of it; see
+[`design-notes.md`](design-notes.md) for what was built, the assumptions that need sign-off, and what is verified.
+This document is kept for the reasoning behind the findings (F1-F12).
 
 ## 0. Open items (what I do not have yet)
 

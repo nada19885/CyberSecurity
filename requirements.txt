@@ -1,0 +1,11 @@
+# Runtime (Dataiku code environment)
+streamlit
+pandas
+openpyxl
+python-docx>=1.1
+lxml
+pillow
+pdfplumber        # optional: PDF input for the CR & BRD analyser
+
+# Tests
+pytest
