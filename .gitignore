@@ -1,0 +1,13 @@
+# Confidential BSF documents and anything generated from them must never be committed.
+samples/
+out/
+*.docx
+*.xlsx
+*.xls
+*.pdf
+!tests/fixtures/.keep
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
