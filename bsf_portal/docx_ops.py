@@ -136,6 +136,18 @@ def replace_everywhere(root: etree._Element, mapping: dict[str, str], *, strip_h
     return counts
 
 
+def replace_regex_everywhere(root: etree._Element, pattern: str, repl, *, strip_highlight: bool = True) -> int:
+    """Replace regex matches (found on each paragraph's joined text) with ``repl(match)``."""
+    rx = re.compile(pattern)
+    n = 0
+    for p in list(root.iter(W_P)):
+        text = para_text(p)
+        for m in list(rx.finditer(text)):
+            n += replace_in_paragraph(p, m.group(0), repl(m), strip_highlight=strip_highlight)
+            text = para_text(p)
+    return n
+
+
 def set_paragraph_text(p: etree._Element, text: str, *, strip_highlight: bool = True) -> None:
     """Replace the visible text of *p*, keeping the formatting of its first run."""
     ts = own_ts(p)
@@ -373,13 +385,19 @@ def fit_rows(tbl: etree._Element, n_data_rows: int, *, header_rows: int = 1, pro
     return tbl_rows(tbl)[header_rows:]
 
 
-def fill_rows(tbl: etree._Element, rows: Sequence[Sequence[str]], *, header_rows: int = 1, proto_index: int = 0) -> None:
-    """Fill a table's data rows from *rows* (list of cell-text lists)."""
+def fill_rows(tbl: etree._Element, rows: Sequence[Sequence[str]], *, header_rows: int = 1,
+              proto_index: int = 0, strict: bool = True) -> None:
+    """Fill a table's data rows from *rows* (list of cell values).
+
+    Cells that hold a content control (dropdown, date, checkbox) are set through the
+    control, so only values the template offers are accepted when ``strict``."""
     target = fit_rows(tbl, len(rows), header_rows=header_rows, proto_index=proto_index)
+    for tr in target:
+        refresh_sdt_ids(tr)
     for tr, values in zip(target, rows):
         cells = tr_cells(tr)
         for tc, value in zip(cells, values):
-            set_tc_text(tc, "" if value is None else str(value))
+            set_cell_value(tc, "" if value is None else value, strict=strict)
 
 
 # ----------------------------------------------------------------------------
@@ -744,3 +762,8 @@ def leak_check(doc, tokens: Iterable[str]) -> list:
         str(x or "") for x in (doc.core_properties.author, doc.core_properties.last_modified_by,
                                doc.core_properties.title, doc.core_properties.subject)).lower()
     return [t for t in tokens if t and t.lower() in haystack]
+
+
+def cell_paragraphs(tc: etree._Element) -> list:
+    """Direct paragraphs of a cell (not those of nested tables)."""
+    return tc.findall(W_P)
