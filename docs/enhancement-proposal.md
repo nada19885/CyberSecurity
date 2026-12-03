@@ -9,7 +9,7 @@ Status: **draft, nothing implemented yet.** Purpose of this document is to agree
 |---|---|---|
 | 1 | **The enhancements the business shared.** They were not in the message that started this work. | Section 4 is built from what the code shows. Their list needs to be mapped onto it (see section 5), and it may reorder priorities. |
 | 2 | An anonymised **filled ISRA questionnaire** (`.xlsx`) and a sample **pentest input**. | The checkbox-parsing question (E1) cannot be settled without seeing how selections are encoded: cell values, fills, or Excel form controls. |
-| 3 | The BSF **valuation matrix** (template Appendix 2, "Application Valuation Parameters and Rating Criteria") and confirmation of the **risk severity matrix** (section 3, finding F2). | Needed to move scoring out of the LLM. |
+| 3 | ~~Valuation matrix and severity matrix.~~ **Received**: both are in the official ISRA template (Appendix 2 and 3). **Still missing: the technical questionnaire** (empty and a filled example), which drives sections 2.2 and 2.9-2.14. | Needed to move scoring out of the LLM and to build the second input slot. |
 | 4 | How the original script reaches this repo. | Easiest is to push it as `app.py`; then we split it into modules (section 6). |
 
 ## 1. What the portal serves
@@ -69,11 +69,11 @@ Each is something specific in the script, not a style preference.
 | ID | Finding | Evidence in code | Risk |
 |---|---|---|---|
 | F1 | **Selections can be silently wrong.** `pd.read_excel` + `to_string` drops merged-cell grouping (shows as `NaN`), cell fills, and Excel form-control checkboxes. The prompt then says "if checkbox state cannot be identified, use ☐". | `parse_spreadsheet_to_text`, `APPLICATION_INFO_EXTRACTION_PROMPT` rule 7 | A wrong checkbox in a regulated report, with no warning. |
-| F2 | **Severity matrix in the prompt is not self-consistent.** Score 15 is "High" in the Very High × Moderate cell but "Medium" in Moderate × Almost Certain. Score 4 is "Very Low" in two cells and "Low" in Low × Rare. "Very Low" is not in the finding severity options or the timeline table. This may be copied from the official template, in which case it needs raising with the business. | `ISRA_ENHANCED_PROMPT`, section 8.1 | Same risk rated differently from one run to the next. |
-| F3 | **Scores come from a matrix the model never sees.** Asset Value, "Corresponding Ratings", Crown Jewel threshold: the prompt only says "(23-27)", and the matrix is a placeholder for the model to "complete". | `ISRA_ENHANCED_PROMPT`, 2.5 and 7.2 | Invented scores and criticality. |
+| F2 | **The severity matrix in the prompt does not match the official template.** *Corrected after reviewing the template:* the template's matrix is internally consistent, but the copy embedded in the prompt differs from it in 4 of 25 cells (my first reading of this as a template inconsistency was wrong). Every generated report therefore prints an Appendix 3 matrix that differs from the approved one. | `ISRA_ENHANCED_PROMPT`, section 8.1 | Wrong approved-methodology table in every report; same risk rated differently from the template. |
+| F3 | **Scores come from a matrix the model never sees.** The prompt asks for Asset Value, "Corresponding Ratings" and criticality but does not include the rating criteria that exist in the template's Appendix 2. The prompt also states the Crown Jewel rule as a score band only, while the template defines it as meeting any one of four conditions. | `ISRA_ENHANCED_PROMPT`, 2.5 and 7.2 | Invented scores and criticality; wrong Crown Jewel classification. |
 | F4 | **Counts are written by the LLM**, not computed (section 2.15, 2.16.1, and the chapter 3 summary line). | Prompt placeholders `[Count]`, `[X Very High, ...]` | Summary can disagree with the findings table below it. |
 | F5 | **Fixed boilerplate is regenerated every run** (references, standards, methodology, timelines, escalation matrix, QA checklist, abbreviations, pentest methodology and appendices). | Prompts (most of their length) | Wasted tokens, wording drift, more chances to truncate. |
-| F6 | **Two severity vocabularies.** Report uses *Very High*; timeline table and UC2 use *Critical*. | `ISRA_ENHANCED_PROMPT` vs gap prompt, `SEVERITY_ORDER` | Reports and gap lists cannot be combined cleanly. |
+| F6 | **Vocabularies do not match the template.** The template's finding blocks use dropdown lists (severity and impact with a *Very Low* level, five likelihood levels, fixed risk-area and OWASP lists); the prompts use shorter lists, and UC2 uses *Critical*, which the template uses only in the timeline table. | `ISRA_ENHANCED_PROMPT`, `PENTEST_ENHANCED_PROMPT`, `SEVERITY_ORDER` | Values the approved template would not accept; reports and gap lists cannot be combined cleanly. |
 | F7 | **No output validation.** No check that all sections exist, that the 23 questions are present, that `[placeholder]` text is gone, or that output was not cut off. Qwen3-style `<think>` blocks are not stripped. | `query_dataiku_llm` returns `response.text.strip()` | Incomplete or polluted report is exported. |
 | F8 | **No review step.** The preview is read-only; fixes are made in Word after download. | UC1 right-hand panel | Every correction is manual rework, and regenerating loses it. |
 | F9 | **Word fidelity gaps.** "Table of Contents" is plain text, not a TOC field. Numbered lists use one shared "List Number" style, which in Word typically keeps counting across lists. Heading numbers are stripped and depend on the template's own numbering. | `convert_markdown_text_to_docx` | Report needs hand-fixing before it looks official. |
@@ -154,6 +154,6 @@ docs/
 
 1. Agree or adjust the **phase order** (my recommendation: Phase 1, then 2, then 3).
 2. Send the **business enhancement list** (open item 1).
-3. Send a **sample questionnaire** and the **valuation matrix** (open items 2 and 3).
+3. Send the **technical questionnaire** (empty and a filled example); the valuation matrix has been received.
 4. Confirm whether analysts want to **edit inside the app** (E7) or whether editing in Word is acceptable.
-5. Confirm the **single severity scale** (Very High / High / Medium / Low, plus Info for pentest), or tell me the one the business wants.
+5. Confirm the severity scale: use the **template's own lists** (Very High / High / Medium / Low / Very Low for the ISRA; Info added for pentest) and treat "Critical" in the timeline table as Very High.
