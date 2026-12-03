@@ -59,7 +59,20 @@ def own_ts(p: etree._Element) -> list:
 
 
 def para_text(p: etree._Element) -> str:
-    return "".join(t.text or "" for t in own_ts(p))
+    """Visible text of *p* (not of nested text boxes). Line breaks become newlines
+    and tabs become tab characters, like python-docx's ``Paragraph.text``."""
+    out = []
+    br, tab = q("w:br"), q("w:tab")
+    for el in p.iter(W_T, br, tab):
+        if _nearest_p(el) is not p:
+            continue
+        if el.tag == W_T:
+            out.append(el.text or "")
+        elif el.tag == br and el.get(q("w:type")) in (None, "textWrapping"):
+            out.append("\n")
+        elif el.tag == tab and el.getparent() is not None and el.getparent().tag == W_R:
+            out.append("\t")
+    return "".join(out)
 
 
 def _set_t(t: etree._Element, text: str) -> None:
@@ -574,3 +587,160 @@ def chart_categories(doc, *, chart_index: int = 0) -> list[str]:
         return []
     root = etree.fromstring(parts[chart_index].blob)
     return [pt.find("c:v", NS).text for pt in root.findall(".//c:cat//c:pt", NS)]
+
+
+# ----------------------------------------------------------------------------
+# Smart cell filling, dates, ids
+# ----------------------------------------------------------------------------
+import datetime as _dt
+import random as _random
+
+_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+           "October", "November", "December"]
+
+
+def format_date_like_word(d: _dt.date, fmt: str) -> str:
+    """Format *d* using a Word date format string such as 'd MMMM yyyy'."""
+    tokens = {"yyyy": "%04d" % d.year, "yy": "%02d" % (d.year % 100), "MMMM": _MONTHS[d.month - 1],
+              "MMM": _MONTHS[d.month - 1][:3], "MM": "%02d" % d.month, "M": str(d.month),
+              "dd": "%02d" % d.day, "d": str(d.day)}
+    out, i = [], 0
+    while i < len(fmt):
+        for tok in ("yyyy", "MMMM", "MMM", "yy", "MM", "dd", "M", "d"):
+            if fmt.startswith(tok, i):
+                out.append(tokens[tok])
+                i += len(tok)
+                break
+        else:
+            out.append(fmt[i])
+            i += 1
+    return "".join(out)
+
+
+def set_date_sdt(sdt: etree._Element, value) -> None:
+    """Set a date content control from a ``date`` (or ISO ``YYYY-MM-DD`` string)."""
+    if isinstance(value, str):
+        value = _dt.date.fromisoformat(value[:10])
+    if isinstance(value, _dt.datetime):
+        value = value.date()
+    date_el = sdt.find(q("w:sdtPr") + "/" + q("w:date"))
+    fmt_el = date_el.find(q("w:dateFormat")) if date_el is not None else None
+    fmt = fmt_el.get(q("w:val")) if fmt_el is not None else "d MMMM yyyy"
+    set_sdt_text(sdt, format_date_like_word(value, fmt))
+    if date_el is not None:
+        date_el.set(q("w:fullDate"), "%04d-%02d-%02dT00:00:00Z" % (value.year, value.month, value.day))
+
+
+def set_cell_value(tc: etree._Element, value, *, strict: bool = True) -> None:
+    """Put *value* in a cell, using the cell's content control when it has one
+    (dropdown, date, checkbox, text) and plain paragraphs otherwise."""
+    sdts = cell_sdts(tc)
+    if sdts:
+        sdt = sdts[0]
+        kind = sdt_kind(sdt)
+        if kind == "dropdown":
+            set_dropdown(sdt, str(value), strict=strict)
+            return
+        if kind == "date":
+            set_date_sdt(sdt, value)
+            return
+        if kind == "checkbox":
+            set_checkbox(sdt, bool(value))
+            return
+        if kind in ("text", "plain", "combo"):
+            set_sdt_text(sdt, str(value))
+            return
+    set_tc_text(tc, "" if value is None else str(value))
+
+
+_USED_SDT_IDS: set = set()
+
+
+def refresh_sdt_ids(root: etree._Element) -> None:
+    """Give every content control under *root* a fresh unique id (needed after cloning)."""
+    for sdt in root.iter(W_SDT):
+        pr = sdt.find(q("w:sdtPr"))
+        if pr is None:
+            continue
+        id_el = pr.find(q("w:id"))
+        if id_el is None:
+            id_el = etree.SubElement(pr, q("w:id"))
+        while True:
+            new = _random.randint(1, 2**31 - 1)
+            if new not in _USED_SDT_IDS:
+                _USED_SDT_IDS.add(new)
+                break
+        id_el.set(q("w:val"), str(new))
+
+
+def strip_bookmarks(root: etree._Element) -> None:
+    for tag in ("w:bookmarkStart", "w:bookmarkEnd"):
+        for el in list(root.iter(q(tag))):
+            el.getparent().remove(el)
+
+
+# ----------------------------------------------------------------------------
+# Package hygiene
+# ----------------------------------------------------------------------------
+_PRUNABLE = ("/image", "/hyperlink", "/chart", "/diagramData", "/diagramLayout", "/diagramQuickStyle",
+             "/diagramColors", "/diagramDrawing", "/oleObject")
+_COMMENT_RELS = ("/comments", "/commentsExtended", "/commentsIds", "/commentsExtensible", "/people")
+
+
+def _referenced_rids(root: etree._Element) -> set:
+    rns = "{%s}" % NS["r"]
+    return {v for el in root.iter() for k, v in el.attrib.items() if k.startswith(rns)}
+
+
+def prune_unreferenced_relationships(doc) -> list:
+    """Drop images, charts, diagrams and links that the document body no longer uses.
+
+    Removing content from a filled-in template leaves its media inside the package;
+    for a real report that would carry the template example's screenshots along
+    invisibly. Returns the target names that were removed."""
+    used = _referenced_rids(doc.element)
+    removed = []
+    for rid, rel in list(doc.part.rels.items()):
+        if rid in used or not rel.reltype.endswith(_PRUNABLE):
+            continue
+        removed.append(rel.target_ref)
+        del doc.part.rels[rid]
+    return removed
+
+
+def drop_comments_if_unused(doc) -> bool:
+    body = doc.element
+    if any(True for _ in body.iter(q("w:commentRangeStart"), q("w:commentReference"))):
+        return False
+    dropped = False
+    for rid, rel in list(doc.part.rels.items()):
+        if rel.reltype.endswith(_COMMENT_RELS):
+            del doc.part.rels[rid]
+            dropped = True
+    return dropped
+
+
+def scrub_metadata(doc, *, author: str, last_modified_by: str, title: Optional[str] = None) -> None:
+    """Replace personal names left in the document properties by the template author."""
+    cp = doc.core_properties
+    cp.author = author
+    cp.last_modified_by = last_modified_by
+    cp.comments = ""
+    cp.keywords = ""
+    if title is not None:
+        cp.title = title
+
+
+def all_text(doc) -> str:
+    """Every piece of visible text in the body, headers and footers (incl. text boxes)."""
+    roots = [doc.element.body] + header_footer_roots(doc)
+    return "\n".join("".join(t.text or "" for t in r.iter(W_T)) for r in roots)
+
+
+def leak_check(doc, tokens: Iterable[str]) -> list:
+    """Tokens (e.g. the template example's application name, host, person names) that
+    still appear in the document. A real report must come back empty."""
+    haystack = all_text(doc).lower() + "\n" + " ".join(
+        str(x or "") for x in (doc.core_properties.author, doc.core_properties.last_modified_by,
+                               doc.core_properties.title, doc.core_properties.subject)).lower()
+    return [t for t in tokens if t and t.lower() in haystack]

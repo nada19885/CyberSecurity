@@ -165,3 +165,80 @@ def test_mark_fields_for_update_is_idempotent():
     ops.mark_fields_for_update(d)
     ops.mark_fields_for_update(d)
     assert len(d.settings.element.findall(q("w:updateFields"))) == 1
+
+
+def test_word_date_format_conversion():
+    import datetime
+    d = datetime.date(2026, 3, 7)
+    assert ops.format_date_like_word(d, "d MMMM yyyy") == "7 March 2026"
+    assert ops.format_date_like_word(d, "dd-MMM-yyyy") == "07-Mar-2026"
+    assert ops.format_date_like_word(d, "M/d/yy") == "3/7/26"
+
+
+def test_set_cell_value_dispatches_on_control_type():
+    row = etree.fromstring(DROPDOWN_ROW)
+    tc = ops.tr_cells(row)[1]
+    ops.set_cell_value(tc, "High")
+    assert ops.cell_text(tc) == "High"
+    with pytest.raises(ValueError):
+        ops.set_cell_value(tc, "Nonsense")
+    ops.set_cell_value(tc, "Anything", strict=False)
+    assert ops.cell_text(tc) == "Anything"
+
+    plain = etree.fromstring('<w:tc xmlns:w="%s"><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc>' % W_NS)
+    ops.set_cell_value(plain, "plain text")
+    assert ops.cell_text(plain) == "plain text"
+
+    date_cell = etree.fromstring(
+        '<w:tc xmlns:w="{w}"><w:p><w:sdt><w:sdtPr><w:date w:fullDate="2020-01-01T00:00:00Z"><w:dateFormat w:val="d MMMM yyyy"/>'
+        '</w:date></w:sdtPr><w:sdtContent><w:r><w:t>old</w:t></w:r></w:sdtContent></w:sdt></w:p></w:tc>'.format(w=W_NS))
+    import datetime
+    ops.set_cell_value(date_cell, datetime.date(2026, 12, 3))
+    assert ops.cell_text(date_cell) == "3 December 2026"
+    assert date_cell.find(".//" + q("w:date")).get(q("w:fullDate")).startswith("2026-12-03")
+
+
+def test_refresh_sdt_ids_makes_clones_unique():
+    row = etree.fromstring(DROPDOWN_ROW)
+    pr = row.find(".//" + q("w:sdtPr"))
+    etree.SubElement(pr, q("w:id")).set(q("w:val"), "5")
+    clone_row = ops.clone(row)
+    ops.refresh_sdt_ids(clone_row)
+    ops.refresh_sdt_ids(row)
+    ids = {r.find(".//" + q("w:sdtPr") + "/" + q("w:id")).get(q("w:val")) for r in (row, clone_row)}
+    assert len(ids) == 2 and "5" not in ids
+
+
+def test_prune_unreferenced_relationships_removes_orphaned_media():
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (10, 10), "red").save(buf, "PNG")
+    d = _doc()
+    d.add_paragraph().add_run().add_picture(io.BytesIO(buf.getvalue()))
+    keep = d.add_paragraph().add_run().add_picture(io.BytesIO(buf.getvalue()))
+    assert len([r for r in d.part.rels.values() if r.reltype.endswith("/image")]) >= 1
+    # remove the first drawing's paragraph so its relationship becomes an orphan
+    first = d.paragraphs[0]._p
+    # make the pictures distinct parts by loading a second, different image
+    buf2 = io.BytesIO()
+    Image.new("RGB", (20, 20), "blue").save(buf2, "PNG")
+    d.add_paragraph().add_run().add_picture(io.BytesIO(buf2.getvalue()))
+    first_blue = d.paragraphs[-1]._p
+    first_blue.getparent().remove(first_blue)
+    before = len([r for r in d.part.rels.values() if r.reltype.endswith("/image")])
+    removed = ops.prune_unreferenced_relationships(d)
+    after = len([r for r in d.part.rels.values() if r.reltype.endswith("/image")])
+    assert removed and after < before
+    out = io.BytesIO()
+    d.save(out)  # still a valid package
+    assert docx.Document(io.BytesIO(out.getvalue()))
+
+
+def test_leak_check_finds_template_leftovers_in_body_and_metadata():
+    d = _doc()
+    d.add_paragraph("Report for ExampleCorp internal host.example.test")
+    d.core_properties.last_modified_by = "Jane Template"
+    found = ops.leak_check(d, ["examplecorp", "host.example.test", "jane template", "absent"])
+    assert found == ["examplecorp", "host.example.test", "jane template"]
+    ops.scrub_metadata(d, author="CISD", last_modified_by="Portal")
+    assert "jane template" not in ops.leak_check(d, ["jane template"])
