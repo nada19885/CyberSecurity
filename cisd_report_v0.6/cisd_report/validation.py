@@ -9,7 +9,9 @@ Each candidate is checked:
     quote marks, case and "..." shortening ignored). If the quote is in
     exactly one OTHER item, that item is used (wrong number). Otherwise the
     candidate is dropped;
-  - the value must be one of the field's allowed values.
+  - the value must be one of the field's allowed values;
+  - a value equal to the cell's pre-set form text (a formula that only copies
+    hidden cells, see parsers/excel.py) is not an answer: dropped.
 Then, per field:
   - no verified candidate          -> "missing"   (missing = UNKNOWN, never "No")
   - verified candidates disagree   -> "conflicting" (the documents disagree), for ANY field
@@ -110,6 +112,11 @@ def _key(value) -> str:
     return json.dumps(sorted(value) if isinstance(value, list) else value, default=str)
 
 
+# used when merging the answers of several Call 1 parts (isra/extraction.py)
+candidates_of = _candidates
+value_key = _key
+
+
 def check_answers(llm_output: dict, store: EvidenceStore, fields: List) -> Dict[str, dict]:
     """llm_output = {"fields": [{"id", "status", "note", "candidates": [{"value", "evidence_id", "quote",
     "implied"}]}], "data_elements": [...]}. Returns {field_id: checked answer} for EVERY field."""
@@ -147,15 +154,26 @@ def check_answers(llm_output: dict, store: EvidenceStore, fields: List) -> Dict[
                 value, invalid = c.get("value"), str(error)
             if value is None:
                 continue
+            ev = store.get(eid)
+            presets = {_norm(p) for p in ((ev.meta or {}).get("preset_values") or [])} if ev else set()
+            if presets and _norm(_show(value)) in presets:
+                # the cell shows text the form fills in by itself (a formula copying hidden
+                # cells), not something a person typed: the question is unanswered
+                checks.append(f"statement dropped: '{_show(value)}' in {eid} is pre-set text of the form, "
+                              "not an answer")
+                continue
+            context = _resolve_id(store, c.get("context_id"))
             verified.append({"value": value, "evidence_id": eid, "quote": c.get("quote"),
-                             "implied": bool(c.get("implied")), "invalid": invalid})
+                             "implied": bool(c.get("implied")), "invalid": invalid,
+                             "context_id": context if context and store.get(context) else None})
         if not verified:
             out[field.id] = _empty(field.id, "Answer dropped: " + ("; ".join(checks) or "no value"))
             continue
 
         valid = [v for v in verified if not v["invalid"]]
         result = {"field_id": field.id, "note": row.get("note") or "", "checks": checks,
-                  "candidates": [{k: v[k] for k in ("value", "evidence_id", "quote")} for v in verified]}
+                  "candidates": [{k: v[k] for k in ("value", "evidence_id", "quote", "context_id")
+                                  if v.get(k) is not None or k != "context_id"} for v in verified]}
         distinct = list(dict.fromkeys(_key(v["value"]) for v in valid))
         if len(distinct) > 1:
             result.update(status="conflicting", value=None, evidence_id=valid[0]["evidence_id"], quote=None)

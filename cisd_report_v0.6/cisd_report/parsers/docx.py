@@ -15,21 +15,62 @@ import io
 import re
 import zipfile
 import xml.etree.ElementTree as ET
-from typing import List
+from typing import List, Optional
 
 from ..evidence import Evidence
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+W14 = "{http://schemas.microsoft.com/office/word/2010/wordml}"
+
+
+def _checked(el) -> Optional[bool]:
+    """State of a checkbox element (Word 2010 content control or legacy form field)."""
+    for tag in (W14 + "checked", W + "checked", W + "default"):
+        node = el.find(tag)
+        if node is not None:
+            val = node.get(W14 + "val", node.get(W + "val", "1"))
+            return val not in ("0", "false", "off")
+    return None
 
 
 def _text(el) -> str:
     """Visible text of a paragraph or cell, without text boxes (drawings inside
-    a paragraph, e.g. the cover page, which Word also stores twice)."""
+    a paragraph, e.g. the cover page, which Word also stores twice).
+
+    Form fields are written as what they are, from the facts Word stores (no
+    wording is matched): a checkbox as [x] / [ ], a content control still
+    showing its placeholder prompt as "(empty form field)", a legacy dropdown
+    as its selected entry."""
     out = []
 
     def walk(node):
         for child in node:
             if child.tag == W + "txbxContent" or child.tag.endswith("}AlternateContent"):
+                continue
+            if child.tag == W + "sdt":
+                pr = child.find(W + "sdtPr")
+                box = pr.find(W14 + "checkbox") if pr is not None else None
+                if box is not None:
+                    out.append(" [x] " if _checked(box) else " [ ] ")
+                    continue
+                if pr is not None and pr.find(W + "showingPlcHdr") is not None:
+                    out.append(" (empty form field) ")
+                    continue
+                content = child.find(W + "sdtContent")
+                if content is not None:
+                    walk(content)
+                continue
+            if child.tag == W + "ffData":
+                box = child.find(W + "checkBox")
+                if box is not None:
+                    out.append(" [x] " if _checked(box) else " [ ] ")
+                dd = child.find(W + "ddList")
+                if dd is not None:
+                    entries = [e.get(W + "val", "") for e in dd.findall(W + "listEntry")]
+                    res = dd.find(W + "result")
+                    idx = int(res.get(W + "val", "0")) if res is not None else 0
+                    if 0 <= idx < len(entries):
+                        out.append(f" {entries[idx]} ")
                 continue
             if child.tag == W + "t" and child.text:
                 out.append(child.text)

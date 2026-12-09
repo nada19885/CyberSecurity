@@ -17,7 +17,8 @@ from cisd_report.isra.fields import ALL_FIELDS
 from cisd_report.parsers import parse_file
 from cisd_report.validation import check_answers, confirmed_values
 
-BLANK = Path("/home/claude/in/zip/CISDCRME_High_Level_Risk_Assessment_Questionnaire_ApplicationsName_V1_0.xlsx")
+import os
+BLANK = Path(os.environ.get("CISD_BLANK_QUESTIONNAIRE", ROOT / "samples" / "blank_questionnaire.xlsx"))
 SAMPLE = ROOT / "samples" / "Sample_Questionnaire_Customer_Portal.xlsx"
 
 CROWN = {"app_access": "Internet Facing", "app_nature": ["Financial", "Transactional"], "users_count": 1018,
@@ -115,22 +116,25 @@ def test_missing_answer_is_never_a_finding():
     assert any(r["field_id"] == "ac_mfa" for r in controls.needs_input(results))
 
 
-# --- Step 2: Excel parser ------------------------------------------------------
-@pytest.mark.skipif(not BLANK.exists(), reason="blank questionnaire not available")
-def test_parser_skips_hidden_helper_columns_and_marks_placeholders():
+# --- Step 2: Excel parser (real files; synthetic cases are in test_extraction.py) ----
+@pytest.mark.skipif(not BLANK.exists(), reason="blank questionnaire not available (set CISD_BLANK_QUESTIONNAIRE)")
+def test_blank_questionnaire_hidden_helpers_and_preset_text():
     items = parse_file(BLANK.read_bytes(), "Q.xlsx")
     app = [e for e in items if e.location.startswith("Application Information!")]
-    assert not any("!E" in e.location for e in app)                      # hidden option lists not sent
-    assert not any("Mission Critical" in e.text for e in app)            # dropdown values not mistaken for answers
-    assert any("Application Name | Answer: (not answered)" in e.text for e in app)
-    assert all(e.kind == "reference" for e in items if e.location.startswith("Definitions!"))
+    assert not any("!E" in e.location or " E1:" in e.text for e in app)   # hidden option lists not shown as cells
+    name = next(e for e in app if "B3: Application Name" in e.text)
+    assert name.meta.get("preset_values")                                 # "To be filled" is the form's own text
+    access = next(e for e in app if "Application Access" in e.text)
+    assert any("dropdown with options" in n for n in access.meta["notes"])
+    assert "Internal Application" not in access.text                      # options are a fact, not quotable text
 
 
 @pytest.mark.skipif(not SAMPLE.exists(), reason="sample questionnaire not built")
-def test_parser_reads_answers_and_options():
+def test_parser_reads_answers_with_cell_addresses():
     text = "\n".join(e.text for e in parse_file(SAMPLE.read_bytes(), "Q.xlsx"))
-    assert "Application Name | Answer: Customer Portal" in text
-    assert "Transactional (Application performs transactions) | Column D: Yes" in text
+    assert "B3: Application Name | C3: Customer Portal" in text
+    assert "C17: Transactional (Application performs transactions) | D17: Yes" in text
+    assert "B16: Nature of Application | C17:" in text                    # label merged down repeats on each row
 
 
 # --- Step 4: checking the LLM's answers -----------------------------------------

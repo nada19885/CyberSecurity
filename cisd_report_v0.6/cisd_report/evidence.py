@@ -22,10 +22,17 @@ class Evidence:
     meta: Dict = field(default_factory=dict)
 
     def as_prompt_line(self) -> str:
+        """The item as the model sees it. Facts about the cells (dropdown options,
+        pre-set text, ...) follow the text in {{ }}: the model reads them, but they
+        are not part of the text a quote is checked against."""
         tag = f"{self.id} | {self.source_file} | {self.location}"
         if self.kind != "content":
             tag += f" | {self.kind}"
-        return f"[{tag}] {self.text}"
+        line = f"[{tag}] {self.text}"
+        notes = (self.meta or {}).get("notes")
+        if notes:
+            line += "  {{" + "; ".join(notes) + "}}"
+        return line
 
 
 class EvidenceStore:
@@ -55,8 +62,8 @@ class EvidenceStore:
     def __len__(self) -> int:
         return len(self._items)
 
-    def as_prompt_block(self) -> str:
-        return "\n".join(i.as_prompt_line() for i in self._items)
+    def as_prompt_block(self, items: Optional[Iterable[Evidence]] = None) -> str:
+        return "\n".join(i.as_prompt_line() for i in (self._items if items is None else items))
 
     def to_json(self) -> List[dict]:
         return [asdict(i) for i in self._items]

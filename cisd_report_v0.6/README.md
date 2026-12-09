@@ -1,4 +1,11 @@
-# CISD AI-Assisted Report Generation — Phase 1
+# CISD AI-Assisted Report Generation — v0.6
+
+v0.6 makes the input side general: any Excel workbook or Word/PDF document is read faithfully
+(every cell with its address; dropdown options, pre-set form text, checkboxes and comments as facts),
+the model fills the template's fields from it with an exact quote for every answer, Python checks
+every quote, a second request verifies each answer, and whatever is missing, unclear or contradictory
+is shown to the analyst to fill or confirm. Large uploads are split into several requests and merged.
+
 
 Python package for the ISRA report flow. Phase 1 covers steps 2–6 and 9 of the agreed flow.
 The full design and the reasons behind it are in the Notion page
@@ -10,7 +17,7 @@ cisd_report/
   config.py              model IDs, folders, parsing settings
   evidence.py            evidence items with source references (E1, E2, ...)
   validation.py          step 4: checks LLM Call 1 answers against the evidence
-  parsers/excel.py       step 2: questionnaires (hidden columns, merged cells, placeholders)
+  parsers/excel.py       step 2: any workbook, read faithfully (cell addresses, dropdown options, pre-set text, checkboxes)
   parsers/text.py        step 2: plain text
   isra/fields.py         step 3: the 59 fields the ISRA template needs
   isra/prompts.py        step 3: LLM Call 1 prompt
