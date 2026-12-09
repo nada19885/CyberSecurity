@@ -189,48 +189,91 @@ def test_real_run_cases():
     assert out["bia_rating"]["status"] == "available" and out["bia_rating"]["evidence_id"] == "E4"  # file name resolved
     assert out["middleware"]["status"] == "needs_confirmation"      # "ETL" is not in the cited row
     assert out["card_data"]["status"] == "available"                # profile answer stays
-    assert out["cr_card_data"]["status"] == "needs_confirmation"    # same row reused for a control question
+    # cr_card_data answered from the same "PAN Data" row is now judged by the independent verifier
     assert out["log_siem"]["status"] == "needs_confirmation"        # generic quote appears in several rows
 
 
-# --- Run 3 cases: topic check, derived answers, analyst input --------------------
-from cisd_report.isra import derived
-from cisd_report.isra.fields import TOPIC_KEYWORDS
+# --- General checks: verifier, data elements, conflicts, analyst input -------------
+from cisd_report.isra import derived, verify
 from cisd_report.validation import apply_analyst_input
 
 
-def test_topic_check_catches_related_facts():
+def test_verifier_lowers_related_facts_whatever_the_wording():
     s = EvidenceStore()
-    s.add(Evidence("Application Name: F5 Load Balancer (Prod/DRC) | Integration Present?: Yes", "Q.xlsx", "Integrations!A3:B3"))  # E1
-    s.add(Evidence("Data Element: Password, Password Hash, PIN | Answer (Collected?): Yes | Classification Level: Strictly Confidential",
-                   "Q.xlsx", "Data Elements!A5:C5"))                                                                                # E2
-    s.add(Evidence("Application Name: ArcSight SIEM Integration | Integration Present?: Yes", "Q.xlsx", "Integrations!A4:B4"))      # E3
-    s.add(Evidence("Home address of the admin team", "Notes.txt", "line 1"))                                                       # E4
+    s.add(Evidence("Load-balancing appliance in front of the portal | In place: Yes", "notes.docx", "p1"))   # E1
+    s.add(Evidence("SIEM forwarding enabled | Yes", "notes.docx", "p2"))                                    # E2
+    checked = check_answers({"fields": [
+        {"id": "inf_waf", "status": "found", "candidates": [{"value": "Yes", "evidence_id": "E1", "quote": "Load-balancing appliance"}]},
+        {"id": "log_siem", "status": "found", "candidates": [{"value": "Yes", "evidence_id": "E2", "quote": "SIEM forwarding enabled | Yes"}]},
+    ]}, s, ALL_FIELDS)
+    asked = verify.build(checked, s)
+    assert set(asked["ids"]) == {"inf_waf", "log_siem"}
+    verify.apply(checked, {"ids": asked["ids"], "results": [
+        {"id": "inf_waf", "verdict": "partly", "reason": "a load balancer is not a WAF"},
+        {"id": "log_siem", "verdict": "yes"}]})
+    assert checked["inf_waf"]["status"] == "needs_confirmation" and "not a WAF" in " ".join(checked["inf_waf"]["checks"])
+    assert checked["log_siem"]["status"] == "available"
+
+
+def test_unverified_answers_never_count_as_confirmed():
+    s = EvidenceStore()
+    s.add(Evidence("MFA | Yes", "q.xlsx", "A1"))
+    raw = {"fields": [{"id": "ac_mfa", "status": "found", "candidates": [{"value": "Yes", "evidence_id": "E1", "quote": "MFA | Yes"}]}]}
+    c1 = verify.apply(check_answers(raw, s, ALL_FIELDS), None)                       # verification not run
+    assert c1["ac_mfa"]["status"] == "needs_confirmation"
+    c2 = verify.apply(check_answers(raw, s, ALL_FIELDS), {"ids": ["ac_mfa"], "results": []})   # verifier skipped it
+    assert c2["ac_mfa"]["status"] == "needs_confirmation"
+
+
+def test_documents_that_disagree_are_flagged_for_any_field():
+    s = EvidenceStore()
+    s.add(Evidence("Users of the portal: 1500", "a.xlsx", "A1"))
+    s.add(Evidence("Registered customers | 1,800", "b.docx", "t1"))
+    s.add(Evidence("Web server: Apache Tomcat 9", "b.docx", "t2"))
     out = check_answers({"fields": [
-        {"id": "inf_waf", "status": "available", "value": "Yes", "evidence_id": "E1", "quote": "F5 Load Balancer (Prod/DRC) | Integration Present?: Yes"},
-        {"id": "stores_passwords", "status": "available", "value": "Yes", "evidence_id": "E2", "quote": "Password, Password Hash, PIN | Answer (Collected?): Yes"},
-        {"id": "log_siem", "status": "available", "value": "Yes", "evidence_id": "E3", "quote": "ArcSight SIEM Integration | Integration Present?: Yes"},
-        {"id": "ad_integrated", "status": "available", "value": "Yes", "evidence_id": "E4", "quote": "Home address of the admin team"},
-    ]}, s, ALL_FIELDS, TOPIC_KEYWORDS)
-    assert out["inf_waf"]["status"] == "needs_confirmation"          # load balancer is not a WAF
-    assert out["stores_passwords"]["status"] == "needs_confirmation" # collected is not stored
-    assert out["log_siem"]["status"] == "available"                  # on topic: stays
-    assert out["ad_integrated"]["status"] == "needs_confirmation"    # "ad" must not match "address"/"admin"
+        {"id": "users_count", "status": "found", "candidates": [
+            {"value": "1500", "evidence_id": "E1", "quote": "Users of the portal: 1500"},
+            {"value": "1800", "evidence_id": "E2", "quote": "Registered customers | 1,800"}]},
+        {"id": "web_server", "status": "found", "candidates": [
+            {"value": "Apache Tomcat 9", "evidence_id": "E3", "quote": "Apache Tomcat 9"},
+            {"value": "Apache Tomcat 9", "evidence_id": "E3", "quote": "Web server: Apache Tomcat 9"}]},
+    ]}, s, ALL_FIELDS)
+    assert out["users_count"]["status"] == "conflicting"
+    assert {c["value"] for c in out["users_count"]["candidates"]} == {1500, 1800}
+    assert out["web_server"]["status"] == "available"                 # agreeing statements are not a conflict
 
 
-def test_derived_confidentiality_and_pci():
+def test_answer_built_from_two_items_is_checked_against_both():
     s = EvidenceStore()
-    s.add(Evidence("Data Element: Account Numbers | Answer (Collected?): Yes | Classification Level: Strictly Confidential", "Q", "DE!A3"))
-    s.add(Evidence("#: 2 | Data Element: User ID | Answer: Yes | Classification Level: Confidential", "Q", "DE!A4"))
-    s.add(Evidence("Data Element: Salary | Answer (Collected?): No | Classification Level: (not answered)", "Q", "DE!A5"))
-    s.add(Evidence("Data Element: PAN Data: Cardholder Name, Card Number etc. | Answer (Collected?): No", "Q", "DE!A24"))
-    d = derived.derive(s)
+    s.add(Evidence("Introduction | The portal lets customers view accounts.", "q.xlsx", "A4"))
+    s.add(Evidence("Business objective | Self-service transfers.", "q.xlsx", "A5"))
+    value = "The portal lets customers view accounts. Self-service transfers."
+    out = check_answers({"fields": [{"id": "app_description", "status": "found", "candidates": [
+        {"value": value, "evidence_id": "E1", "quote": "The portal lets customers view accounts."},
+        {"value": value, "evidence_id": "E2", "quote": "Self-service transfers."}]}]}, s, ALL_FIELDS)
+    assert out["app_description"]["status"] == "available"
+
+
+def test_data_elements_in_any_layout_give_confidentiality_and_card_data():
+    s = EvidenceStore()
+    s.add(Evidence("We keep the account number (strictly confidential) and the customer email (confidential).", "brd.docx", "p3"))
+    s.add(Evidence("Card numbers are not processed by the application.", "brd.docx", "p4"))
+    call1 = {"data_elements": [
+        {"element": "Account number", "collected": "Yes", "classification": "Strictly Confidential", "card_data": False,
+         "evidence_id": "E1", "quote": "account number (strictly confidential)"},
+        {"element": "Email", "collected": "Yes", "classification": "Confidential", "card_data": False,
+         "evidence_id": "E1", "quote": "customer email (confidential)"},
+        {"element": "Card number", "collected": "No", "classification": None, "card_data": True,
+         "evidence_id": "E2", "quote": "Card numbers are not processed"},
+        {"element": "Salary", "collected": "Yes", "classification": "Confidential", "card_data": False,
+         "evidence_id": "E2", "quote": "invented quote"}]}                    # quote not found: ignored
+    d = derived.derive(call1, s)
     assert d["confidentiality"]["value"] == "Strictly Confidential" and d["confidentiality"]["complete"]
     assert d["card_data"]["value"] == "No"
-    checked = {"confidentiality": {"status": "available", "value": "Confidential", "evidence_id": "E2"},
+    checked = {"confidentiality": {"status": "available", "value": "Confidential", "evidence_id": "E1"},
                "card_data": {"status": "missing", "value": None}}
     derived.merge(checked, d)
-    assert checked["confidentiality"]["status"] == "conflicting"     # LLM said Confidential, rule says Strictly Confidential
+    assert checked["confidentiality"]["status"] == "conflicting"
     assert checked["card_data"]["status"] == "available" and checked["card_data"]["value"] == "No"
 
 

@@ -30,14 +30,11 @@ def built():
     import demo_report
     from cisd_report import validation
     from cisd_report.evidence import EvidenceStore
-    from cisd_report.isra import controls, derived, fields, findings, report, valuation
+    from cisd_report.isra import controls, extraction, findings, report, valuation
     from cisd_report.parsers import parse_file
     store = EvidenceStore()
     store.extend(parse_file(demo_report.SAMPLE.read_bytes(), demo_report.SAMPLE.name))
-    checked = validation.check_answers(demo_report.simulated_call1(store), store, fields.ALL_FIELDS,
-                                       fields.TOPIC_KEYWORDS)
-    derived.merge(checked, derived.derive(store))
-    validation.apply_analyst_input(checked, demo_report.ANALYST, fields.ALL_FIELDS)
+    checked = extraction.assemble(store, demo_report.outputs_for(store), demo_report.ANALYST)
     answers = validation.confirmed_values(checked)
     val = valuation.calculate(answers)
     results = controls.evaluate(answers, val)

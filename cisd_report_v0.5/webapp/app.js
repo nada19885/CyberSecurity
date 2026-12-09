@@ -241,6 +241,9 @@
     invalid_value: "Not an allowed value", missing: "Missing" };
 
   function needsAttention(f) {
+    // a control that does not apply to this application (NA) needs no answer
+    const na = (state.a.controls || []).some((c) => c.field_id === f.id && c.status === "NA");
+    if (na && f.status === "missing") return false;
     if (f.group === "control_fact") return f.status !== "available" && f.status !== "missing";
     return f.status === "needs_confirmation" || f.status === "conflicting" || f.status === "invalid_value" ||
       (f.status === "missing" && f.required);

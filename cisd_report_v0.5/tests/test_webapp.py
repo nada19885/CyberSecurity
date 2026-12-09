@@ -70,7 +70,7 @@ def test_wording_approval_and_audit_trail(wf):
     with pytest.raises(ValueError):
         wf.approve_wording(a["id"], "ac_maker_checker", {"title": "only a title"}, "u2")
     actions = [r["action"] for r in wf.audit(a["id"])]
-    assert actions[:3] == ["created", "file added", "extracted (LLM Call 1)"] and "wording approved" in actions
+    assert actions[:3] == ["created", "file added", "extracted (LLM Call 1 + verification)"] and "wording approved" in actions
     assert {r["user"] for r in wf.audit(a["id"])} == {"u1", "u2"}
 
 
@@ -114,3 +114,22 @@ def test_routes_end_to_end(tmp_path):
     assert client.post(f"/api/assessments/{a['id']}/answers", json={"answers": {"nope": 1}}).status_code == 404
     assert client.get("/api/assessments/ffffffffffff").status_code == 404
     assert client.post("/api/brd/gaps", data={}).status_code == 400
+
+
+def test_extraction_runs_two_requests_and_survives_reopening(tmp_path):
+    """Call 1 then verification; reopening recomputes the same result from the saved outputs."""
+    calls = []
+
+    def model(system, user):
+        from run_webapp_locally import fake_model
+        calls.append(system.split("\n")[1][:40])
+        return fake_model(system, user)
+    wf = Assessments(LocalStorage(str(tmp_path)), model)
+    a = wf.create("x", "u1")
+    wf.add_file(a["id"], SAMPLE.name, SAMPLE.read_bytes(), "u1")
+    wf.extract(a["id"], "u1")
+    assert len(calls) == 2
+    v1 = wf.view(a["id"])
+    v2 = Assessments(LocalStorage(str(tmp_path)), None).view(a["id"])       # no model needed to reopen
+    assert [f["status"] for f in v1["fields"]] == [f["status"] for f in v2["fields"]]
+    assert all(f["status"] != "available" for f in v1["fields"] if f["id"] == "inf_waf")

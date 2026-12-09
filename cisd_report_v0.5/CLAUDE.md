@@ -13,6 +13,9 @@ invented Pentest findings, ignored application criticality and accepted only one
 3. **Web app** (Dataiku standard web app) for both, with an audit trail. The notebook flow still works.
 
 ## Hard rules (agreed with the user, do not relax)
+- **General, not tailored.** Must work for any questionnaire or document, any layout or wording.
+  No rules keyed to one questionnaire's labels or phrasing (no keyword lists, no row regexes).
+  Uncertainty goes to the human reviewer instead.
 - **No hallucination.** Every answer needs an evidence id + exact quote; Python verifies it. Anything
   doubtful becomes `needs_confirmation`; nothing unverified is printed in the report as fact.
 - **Missing = unknown.** Never turned into "No", never a finding. Analyst has the final word.
@@ -41,8 +44,9 @@ Very Low the 6-month one and is counted under Low; finding wording follows the 5
 - Frontend: plain JS, no CDN (bank network). Set text with textContent only.
 
 ## Layout
-- `cisd_report/` library: `evidence.py`, `validation.py` (Call 1 checks: quote exists, allowed value,
-  topic keywords, value words, same-row reuse, wrong-id relocation), `parsers/` (excel, docx, pdf, text),
+- `cisd_report/` library: `evidence.py`, `validation.py` (general Call 1 checks: quote exists, allowed
+  value, value words, documents disagree for any field, wrong-id relocation), `isra/extraction.py`
+  (Call 1 + independent verification `isra/verify.py`, then `assemble`), `parsers/` (excel, docx, pdf, text),
   `isra/` (fields, prompts, derived, valuation, controls, findings_catalog, findings, call2, report,
   workflow), `tool2/cr_brd.py`, `word/ooxml.py`, `common/severity.py`, `storage.py`, `webapp_api.py`,
   `usage.py`, `config.py`.
