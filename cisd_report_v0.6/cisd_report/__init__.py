@@ -15,4 +15,4 @@ The LLM reads and writes; Python decides and calculates. Missing information
 is unknown: never "No", never Compliant, never a finding.
 """
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"

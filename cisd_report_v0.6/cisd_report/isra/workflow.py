@@ -35,7 +35,7 @@ from ..common import severity as sev
 from ..evidence import EvidenceStore
 from ..parsers import parse_file
 from ..storage import Storage
-from . import call2, controls, derived, fields, findings, prompts, report, valuation
+from . import call2, controls, extraction, fields, findings, report, valuation
 
 ACCEPTED = (".xlsx", ".xlsm", ".docx", ".pdf", ".txt", ".csv", ".md")
 _locks: Dict[str, threading.Lock] = {}
@@ -155,16 +155,19 @@ class Assessments:
             store.extend(parse_file(data, f["name"]))
         if not len(store):
             raise ValueError("No readable document: upload at least one questionnaire or document.")
-        call1 = prompts.build_call1(store)
-        output = llm.complete_json(call1["system"], call1["user"], self.complete)
+        outputs = extraction.run(store, self.complete)
 
         def change(s):
             s["evidence"] = store.to_json()
-            s["llm_output"] = output
+            s["llm_output"] = outputs["call1"]
+            s["verification"] = outputs["verification"]
             s["extracted_at"] = _now()
             s["extracted_files"] = [f["name"] for f in s["files"] if not f.get("error")]
-            return f"{len(store)} evidence items, {len(output.get('fields', []))} fields returned"
-        return self._update(aid, user, "extracted (LLM Call 1)", change)
+            v = outputs["verification"]
+            ok = sum(1 for r in v.get("results", []) if str(r.get("verdict")).lower() == "yes")
+            return (f"{len(store)} evidence items, {len(outputs['call1'].get('fields', []))} fields returned, "
+                    f"{ok}/{len(v.get('ids', []))} answers verified")
+        return self._update(aid, user, "extracted (LLM Call 1 + verification)", change)
 
     def start(self, aid: str, user: str, kind: str) -> dict:
         """Run a long step (extract / draft wording) in the background; the
@@ -293,12 +296,9 @@ class Assessments:
     # ------------------------------------------------------------------ computing the view
     def _compute(self, state: dict) -> dict:
         store = EvidenceStore.from_json(state.get("evidence") or [])
-        extracted = validation.check_answers(state.get("llm_output") or {"fields": []}, store,
-                                             fields.ALL_FIELDS, fields.TOPIC_KEYWORDS)
-        derived.merge(extracted, derived.derive(store))
-        derived.consistency(extracted)
-        proposed = {k: dict(v) for k, v in extracted.items()}
-        checked = validation.apply_analyst_input(extracted, state.get("analyst") or {}, fields.ALL_FIELDS)
+        outputs = {"call1": state.get("llm_output") or {"fields": []},
+                   "verification": state.get("verification") if state.get("llm_output") else {"results": [], "ids": []}}
+        checked, proposed = extraction.assemble(store, outputs, state.get("analyst") or {}, with_proposed=True)
         answers = validation.confirmed_values(checked)
         val = valuation.calculate(answers)
         results = controls.evaluate(answers, val)
@@ -328,9 +328,9 @@ class Assessments:
                 "status": r.get("status", "missing"), "value": r.get("value"),
                 "source": "analyst" if f.id in (state.get("analyst") or {}) else
                           ("python" if any(str(c).startswith("derived by Python") for c in p.get("checks") or [])
-                           else ("documents" if p.get("value") is not None else "")),
+                           else ("documents" if p.get("value") is not None or p.get("candidates") else "")),
                 "proposed": p.get("value"), "proposed_status": p.get("status"),
-                "candidates": p.get("candidates"),
+                "candidates": p.get("candidates") if p.get("status") == "conflicting" else None,
                 "evidence": {"id": ev.id, "file": ev.source_file, "location": ev.location, "text": ev.text}
                 if ev else None,
                 "quote": p.get("quote"), "checks": (p.get("checks") or []) + (

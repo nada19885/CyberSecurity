@@ -31,12 +31,17 @@ TEMPLATE = Path("/home/claude/in/zip/TEMPLATE_APPLICATION_Information Security R
 
 def fake_model(system: str, user: str) -> str:
     """Stand-in for the LLM Mesh, keyed on the prompt."""
-    if "map evidence to report fields" in system:
+    if "fill the fields of a BSF CISD risk assessment template" in system:
         from demo_pipeline import simulated_call1
         sample = ROOT / "samples" / "Sample_Questionnaire_Customer_Portal.xlsx"
         store = EvidenceStore()
         store.extend(parse_file(sample.read_bytes(), sample.name))
         return json.dumps(simulated_call1(store))
+    if "You check answers extracted" in system:
+        ids = re.findall(r'"id": "([a-z_0-9]+)"', user)
+        # stand-in: a load balancer is not a WAF, everything else confirmed
+        return json.dumps({"results": [{"id": i, "verdict": "partly" if i == "inf_waf" else "yes",
+                                        "reason": "stand-in verifier"} for i in ids]})
     if "write findings" in system:
         ids = re.findall(r'"id": "([a-z_0-9]+)"', user.split("FINDINGS TO WRITE:")[-1])
         return json.dumps({"findings": [{

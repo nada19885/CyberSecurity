@@ -19,7 +19,7 @@ from demo_pipeline import simulated_call1  # noqa: E402
 
 from cisd_report import validation  # noqa: E402
 from cisd_report.evidence import EvidenceStore  # noqa: E402
-from cisd_report.isra import controls, derived, fields, findings, report, valuation  # noqa: E402
+from cisd_report.isra import controls, extraction, findings, report, valuation, verify  # noqa: E402
 from cisd_report.parsers import parse_file  # noqa: E402
 
 SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "Sample_Questionnaire_Customer_Portal.xlsx"
@@ -51,13 +51,17 @@ ANALYST = {
 }
 
 
+def outputs_for(store):
+    """Simulated model outputs: Call 1 from demo_pipeline, verification "yes" for every answer."""
+    call1 = simulated_call1(store)
+    ids = verify.build(extraction._checked(store, call1), store)["ids"]
+    return {"call1": call1, "verification": {"ids": ids, "results": [{"id": i, "verdict": "yes"} for i in ids]}}
+
+
 def main(template, out):
     store = EvidenceStore()
     store.extend(parse_file(SAMPLE.read_bytes(), SAMPLE.name))
-    checked = validation.check_answers(simulated_call1(store), store, fields.ALL_FIELDS, fields.TOPIC_KEYWORDS)
-    derived.merge(checked, derived.derive(store))
-    derived.consistency(checked)
-    validation.apply_analyst_input(checked, ANALYST, fields.ALL_FIELDS)
+    checked = extraction.assemble(store, outputs_for(store), ANALYST)
     answers = validation.confirmed_values(checked)
     val = valuation.calculate(answers)
     results = controls.evaluate(answers, val)
