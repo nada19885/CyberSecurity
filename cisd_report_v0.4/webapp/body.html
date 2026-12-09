@@ -1,0 +1,214 @@
+<!-- CISD Cybersecurity Portal: Dataiku standard web app, HTML tab -->
+<header class="topbar">
+  <div class="brand">
+    <img id="logo" alt="" />
+    <div>
+      <div class="brand-org">Banque Saudi Fransi &middot; CISD</div>
+      <div class="brand-name">Cybersecurity Portal</div>
+    </div>
+  </div>
+  <nav class="workspaces">
+    <button class="ws active" data-ws="isra">ISRA Report</button>
+    <button class="ws" data-ws="crbrd">CR &amp; BRD Analyzer</button>
+  </nav>
+  <div class="top-right">
+    <span class="badge-class">Confidential</span>
+    <span id="user" class="user"></span>
+  </div>
+</header>
+
+<div id="toast" class="toast hidden"></div>
+
+<!-- ====================================================== ISRA workspace -->
+<main id="ws-isra" class="workspace">
+  <aside class="sidebar">
+    <div class="side-head">
+      <h3>Assessments</h3>
+    </div>
+    <form id="new-form" class="new-form">
+      <input id="new-title" placeholder="Application name" maxlength="120" />
+      <button class="btn primary" type="submit">New</button>
+    </form>
+    <div id="assessment-list" class="assessment-list"></div>
+  </aside>
+
+  <section class="content">
+    <div id="empty-isra" class="empty">
+      <h2>Information Security Risk Assessment</h2>
+      <p>Create an assessment or open one on the left. Upload the questionnaires and documents,
+        review what was found, confirm the findings, and download the report built on the
+        approved ISRA template.</p>
+    </div>
+
+    <div id="assessment" class="hidden">
+      <div class="a-head">
+        <div>
+          <div class="eyebrow">Assessment</div>
+          <h2 id="a-title"></h2>
+          <div id="a-sub" class="sub"></div>
+        </div>
+        <div id="a-status"></div>
+      </div>
+
+      <div id="job" class="job hidden"></div>
+
+      <nav class="steps">
+        <button class="step active" data-step="documents"><b>1</b> Documents</button>
+        <button class="step" data-step="answers"><b>2</b> Review answers <span id="c-answers" class="count"></span></button>
+        <button class="step" data-step="controls"><b>3</b> Valuation &amp; controls</button>
+        <button class="step" data-step="findings"><b>4</b> Findings <span id="c-findings" class="count"></span></button>
+        <button class="step" data-step="report"><b>5</b> Report</button>
+        <button class="step minor" data-step="audit">Audit trail</button>
+      </nav>
+
+      <!-- 1 Documents -->
+      <div class="panel" id="step-documents">
+        <div class="card">
+          <h3>Upload documents</h3>
+          <p class="hint">Business and technical questionnaires (Excel), Word, PDF or text documents. Several files
+            can be added; every answer keeps a reference to the file and row it came from.</p>
+          <label class="drop" id="drop">
+            <input type="file" id="file-input" multiple accept=".xlsx,.xlsm,.docx,.pdf,.txt,.csv,.md" />
+            <span>Drop files here or <u>choose files</u></span>
+          </label>
+          <table class="grid" id="files-table"></table>
+        </div>
+        <div class="card">
+          <h3>Extract answers</h3>
+          <p class="hint">Reads every file and answers all the template's questions from them. Nothing is guessed:
+            what the documents do not say stays missing and is shown to you in the next step.</p>
+          <div id="extract-note" class="note"></div>
+          <button class="btn primary" id="btn-extract">Extract answers</button>
+        </div>
+      </div>
+
+      <!-- 2 Review answers -->
+      <div class="panel hidden" id="step-answers">
+        <div class="card">
+          <div class="row-between">
+            <div class="chips" id="answer-chips"></div>
+            <div class="filters">
+              <select id="filter-status">
+                <option value="attention">Needs your attention</option>
+                <option value="all">All questions</option>
+                <option value="available">Confirmed</option>
+                <option value="missing">Missing</option>
+              </select>
+              <select id="filter-group">
+                <option value="">All sections</option>
+                <option value="profile">Application information</option>
+                <option value="stakeholder">Stakeholders</option>
+                <option value="control">Controls</option>
+              </select>
+            </div>
+          </div>
+          <p class="hint">Confirm a proposed answer, correct it, or type the answer yourself. Leave it empty if it is
+            not known: an empty answer is never treated as "No".</p>
+          <div id="answers-list"></div>
+        </div>
+      </div>
+
+      <!-- 3 Valuation & controls -->
+      <div class="panel hidden" id="step-controls">
+        <div class="card">
+          <h3>Application security valuation (Appendix 2)</h3>
+          <div id="valuation"></div>
+        </div>
+        <div class="card">
+          <h3>Controls (sections 2.9 &ndash; 2.14)</h3>
+          <p class="hint">Applicability follows the application's criticality and the template's notes. Missing
+            answers are listed, never assumed compliant or non-compliant.</p>
+          <div id="controls"></div>
+        </div>
+      </div>
+
+      <!-- 4 Findings -->
+      <div class="panel hidden" id="step-findings">
+        <div class="card">
+          <div class="row-between">
+            <h3>Findings</h3>
+            <button class="btn" id="btn-draft">Draft wording with AI</button>
+          </div>
+          <p class="hint">Findings come only from controls whose confirmed answer is not compliant. Severity is read
+            from the Appendix 3 matrix. AI-drafted wording is used only after you approve it.</p>
+          <div id="findings-list"></div>
+        </div>
+      </div>
+
+      <!-- 5 Report -->
+      <div class="panel hidden" id="step-report">
+        <div class="card">
+          <h3>Report details</h3>
+          <div class="form-grid">
+            <label>Author<input id="m-author" /></label>
+            <label>Reviewer<input id="m-reviewer" /></label>
+            <label>CISD team member<input id="m-cisd_member" /></label>
+            <label>CISD approver (sign-off)<input id="m-cisd_approver" /></label>
+            <label>Report reference<input id="m-reference" placeholder="BSF/ISMS/IRA/2026/..." /></label>
+          </div>
+          <div class="row-gap">
+            <button class="btn primary" id="btn-report">Generate report</button>
+            <a class="btn hidden" id="btn-download" href="#">Download report</a>
+          </div>
+          <div id="report-note" class="note"></div>
+        </div>
+        <div class="card">
+          <h3>Open items</h3>
+          <div id="open-items"></div>
+        </div>
+      </div>
+
+      <!-- Audit -->
+      <div class="panel hidden" id="step-audit">
+        <div class="card">
+          <h3>Audit trail</h3>
+          <table class="grid" id="audit-table"></table>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ====================================================== CR & BRD workspace -->
+<main id="ws-crbrd" class="workspace hidden">
+  <section class="content wide">
+    <div class="a-head">
+      <div>
+        <div class="eyebrow">Change &amp; requirement review</div>
+        <h2>Change Request &amp; BRD Analyzer</h2>
+        <div class="sub">Every point and gap is quoted from the documents and checked; anything that cannot be found
+          in them is listed separately, not shown as a fact.</div>
+      </div>
+    </div>
+    <nav class="steps">
+      <button class="step active" data-tool="cr">A &middot; CR summary</button>
+      <button class="step" data-tool="gaps">B &middot; BRD vs questionnaire gaps</button>
+    </nav>
+
+    <div class="panel" id="tool-cr">
+      <div class="card">
+        <h3>Change Request</h3>
+        <p class="hint">Word, PDF or text.</p>
+        <div class="row-gap">
+          <input type="file" id="cr-file" accept=".docx,.pdf,.txt,.md" />
+          <button class="btn primary" id="btn-cr">Summarise</button>
+        </div>
+      </div>
+      <div id="cr-result"></div>
+    </div>
+
+    <div class="panel hidden" id="tool-gaps">
+      <div class="card">
+        <h3>Documents</h3>
+        <div class="form-grid">
+          <label>1 &middot; Business Requirements Document (Word, PDF, text)
+            <input type="file" id="brd-file" accept=".docx,.pdf,.txt,.md" multiple /></label>
+          <label>2 &middot; Completed ISRA questionnaire (Excel)
+            <input type="file" id="q-file" accept=".xlsx,.xlsm" multiple /></label>
+        </div>
+        <button class="btn primary" id="btn-gaps">Find gaps</button>
+      </div>
+      <div id="gaps-result"></div>
+    </div>
+  </section>
+</main>
